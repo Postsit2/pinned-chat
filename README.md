@@ -21,7 +21,7 @@ sudo mkdir -p /opt/pinned-chat /var/lib/pinned-chat/data/uploads
 sudo chown -R chat:chat /var/lib/pinned-chat
 
 # 3. วางโค้ด
-sudo git clone <repo-url> /opt/pinned-chat
+sudo git clone pinned-chat /opt/pinned-chat
 cd /opt/pinned-chat
 sudo npm ci --no-audit --no-fund
 sudo npm run build
