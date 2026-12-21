@@ -391,8 +391,27 @@ app.get('/uploads/:name', needUser, (req, res) => {
 
 /* ---------- ข้อความ ---------- */
 
+// ดึงข้อความทีละช่วง:
+//   ไม่ใส่ค่า      -> 50 ข้อความล่าสุด
+//   before + beforeId -> ข้อความที่เก่ากว่า (เลื่อนขึ้นดูย้อนหลัง)
+//   after + afterId   -> ข้อความที่ใหม่กว่า พร้อมรหัสข้อความที่ถูกลบ
 app.get('/api/rooms/:roomId/messages', needUser, needMember, (req, res) => {
-  res.json({ messages: store.listMessages(req.room.id) });
+  const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+  const before = Number(req.query.before);
+  const after = Number(req.query.after);
+
+  if (Number.isFinite(after) && req.query.afterId) {
+    const cursor = { createdAt: after, id: String(req.query.afterId) };
+    const result = store.listMessagesAfter(req.room.id, cursor);
+    return res.json({ ...result, deletedIds: store.listDeletions(req.room.id, after) });
+  }
+
+  if (Number.isFinite(before) && req.query.beforeId) {
+    const cursor = { createdAt: before, id: String(req.query.beforeId) };
+    return res.json(store.listMessagesBefore(req.room.id, cursor, limit));
+  }
+
+  res.json(store.listLatestMessages(req.room.id, limit));
 });
 
 app.post('/api/rooms/:roomId/messages', needUser, needMember, (req, res) => {
@@ -442,7 +461,7 @@ app.delete('/api/rooms/:roomId/messages/:id', needUser, needMember, (req, res) =
   const message = store.findMessage(req.params.id);
   if (!message || message.roomId !== req.room.id) return fail(res, 404, 'ไม่พบข้อความ');
 
-  store.deleteMessage(message.id);
+  store.deleteMessage(message.id, req.room.id);
 
   let fileDeleted = false;
   const name = message.mediaUrl?.startsWith('/uploads/') ? message.mediaUrl.slice('/uploads/'.length) : '';

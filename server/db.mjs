@@ -67,6 +67,11 @@ db.exec(`
     expiresAt INTEGER NOT NULL,
     usedAt INTEGER
   );
+  CREATE TABLE IF NOT EXISTS message_deletions (
+    id TEXT PRIMARY KEY,
+    roomId TEXT NOT NULL,
+    deletedAt INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS uploads (
     name TEXT PRIMARY KEY,
     roomId TEXT NOT NULL,
@@ -95,7 +100,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS messages_room ON messages (roomId, createdAt);
   CREATE INDEX IF NOT EXISTS tasks_room ON tasks (roomId, createdAt);
   CREATE INDEX IF NOT EXISTS members_user ON members (userId);
+  CREATE INDEX IF NOT EXISTS deletions_room ON message_deletions (roomId, deletedAt);
 `);
+
+// เก็บรายการข้อความที่ถูกลบไว้ 7 วัน เพื่อให้หน้าจอที่เปิดค้างอยู่ลบข้อความออกได้โดยไม่ต้องโหลดใหม่ทั้งหมด
+db.prepare('DELETE FROM message_deletions WHERE deletedAt < ?').run(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
 /* ---------- รหัสผ่าน ---------- */
 
@@ -371,8 +380,21 @@ export function findMessage(id) {
   return db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
 }
 
-export function deleteMessage(id) {
+export function deleteMessage(id, roomId) {
   db.prepare('DELETE FROM messages WHERE id = ?').run(id);
+  db.prepare('INSERT OR REPLACE INTO message_deletions (id, roomId, deletedAt) VALUES (?, ?, ?)').run(
+    id,
+    String(roomId),
+    Date.now(),
+  );
+}
+
+// รหัสข้อความที่ถูกลบไปแล้วตั้งแต่เวลาที่ระบุ
+export function listDeletions(roomId, afterMs) {
+  return db
+    .prepare('SELECT id FROM message_deletions WHERE roomId = ? AND deletedAt > ?')
+    .all(roomId, Number(afterMs))
+    .map((row) => row.id);
 }
 
 // นับข้อความอื่นที่ยังใช้ไฟล์เดียวกัน ก่อนลบไฟล์จากเครื่อง
@@ -380,14 +402,42 @@ export function countMediaRefs(mediaUrl) {
   return db.prepare('SELECT COUNT(*) AS total FROM messages WHERE mediaUrl = ?').get(mediaUrl).total;
 }
 
-export function listMessages(roomId, limit = 300) {
-  return db
+// ดึงข้อความทีละช่วง เรียงจากเก่าไปใหม่เสมอ
+// ใช้ (createdAt, id) เป็นตัวชี้ตำแหน่ง เพื่อไม่ให้ข้อความหลุดหรือซ้ำเมื่อเวลาชนกัน
+function page(rows, limit) {
+  const hasMore = rows.length > limit;
+  return { messages: hasMore ? rows.slice(0, limit) : rows, hasMore };
+}
+
+export function listLatestMessages(roomId, limit = 50) {
+  const rows = db
+    .prepare('SELECT * FROM messages WHERE roomId = ? ORDER BY createdAt DESC, id DESC LIMIT ?')
+    .all(roomId, limit + 1);
+  const result = page(rows, limit);
+  return { messages: result.messages.reverse(), hasMore: result.hasMore };
+}
+
+// ข้อความที่เก่ากว่าตัวชี้ (ใช้ตอนเลื่อนขึ้นดูข้อความเก่า)
+export function listMessagesBefore(roomId, cursor, limit = 50) {
+  const rows = db
     .prepare(
-      `SELECT * FROM (
-         SELECT * FROM messages WHERE roomId = ? ORDER BY createdAt DESC LIMIT ?
-       ) ORDER BY createdAt ASC`,
+      `SELECT * FROM messages WHERE roomId = ? AND (createdAt < ? OR (createdAt = ? AND id < ?))
+       ORDER BY createdAt DESC, id DESC LIMIT ?`,
     )
-    .all(roomId, limit);
+    .all(roomId, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1);
+  const result = page(rows, limit);
+  return { messages: result.messages.reverse(), hasMore: result.hasMore };
+}
+
+// ข้อความที่ใหม่กว่าตัวชี้ (ใช้ตอนถามซ้ำทุกไม่กี่วินาที)
+export function listMessagesAfter(roomId, cursor, limit = 200) {
+  const rows = db
+    .prepare(
+      `SELECT * FROM messages WHERE roomId = ? AND (createdAt > ? OR (createdAt = ? AND id > ?))
+       ORDER BY createdAt ASC, id ASC LIMIT ?`,
+    )
+    .all(roomId, cursor.createdAt, cursor.createdAt, cursor.id, limit + 1);
+  return page(rows, limit);
 }
 
 /* ---------- งาน ---------- */

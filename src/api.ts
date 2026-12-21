@@ -26,6 +26,11 @@ export type Message = {
   createdAt: number;
 };
 
+export type MessagePage = { messages: Message[]; hasMore: boolean; deletedIds?: string[] };
+
+// ตัวชี้ตำแหน่งสำหรับขอข้อความช่วงถัดไป (เวลาและรหัสของข้อความสุดท้ายที่เห็น)
+export type Cursor = { createdAt: number; id: string };
+
 export type BackupFile = { name: string; bytes: number; createdAt: number };
 
 export type StorageInfo = {
@@ -109,8 +114,17 @@ export const api = {
 
   storage: (roomId: string) => fetch(`/api/rooms/${roomId}/storage`).then((r) => json<StorageInfo>(r)),
 
-  messages: (roomId: string) =>
-    fetch(`/api/rooms/${roomId}/messages`).then((r) => json<{ messages: Message[] }>(r)),
+  messages: (roomId: string) => fetch(`/api/rooms/${roomId}/messages`).then((r) => json<MessagePage>(r)),
+
+  olderMessages: (roomId: string, cursor: Cursor) =>
+    fetch(
+      `/api/rooms/${roomId}/messages?before=${cursor.createdAt}&beforeId=${encodeURIComponent(cursor.id)}`,
+    ).then((r) => json<MessagePage>(r)),
+
+  newMessages: (roomId: string, cursor: Cursor) =>
+    fetch(
+      `/api/rooms/${roomId}/messages?after=${cursor.createdAt}&afterId=${encodeURIComponent(cursor.id)}`,
+    ).then((r) => json<MessagePage & { deletedIds: string[] }>(r)),
 
   send: (roomId: string, payload: { kind: Kind; body?: string; mediaUrl?: string; lat?: number; lng?: number }) =>
     post<Message>(`/api/rooms/${roomId}/messages`, payload),

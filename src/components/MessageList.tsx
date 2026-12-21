@@ -31,21 +31,42 @@ export default function MessageList({
   loading,
   canDelete = false,
   onDelete,
+  hasMore = false,
+  loadingOlder = false,
+  onLoadOlder,
 }: {
   messages: Message[];
   me: User;
   loading: boolean;
   canDelete?: boolean;
   onDelete?: (message: Message) => void;
+  hasMore?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
 
+  // ข้ามการเลื่อนแบบนุ่ม (CSS scroll-behavior) เพราะทำให้ระหว่างทาง scrollTop ผ่านค่าเล็ก ๆ แล้วไปเรียกโหลดข้อความเก่าซ้ำ
+  const jump = (el: HTMLDivElement, top: number) => {
+    el.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
+  };
+
   useEffect(() => {
     const el = box.current;
-    if (!el || !stick.current) return;
-    el.scrollTop = el.scrollHeight;
+    if (!el) return;
+
+    // ถ้าไม่ได้อยู่ล่างสุด (เช่นกำลังดูข้อความเก่า) ไม่ต้องเลื่อนอะไร เบราว์เซอร์จะรักษาตำแหน่งเดิมไว้เอง
+    if (!stick.current) return;
+    jump(el, el.scrollHeight);
   }, [messages]);
+
+  function askOlder() {
+    if (!hasMore || loadingOlder || !onLoadOlder) return;
+    // กำลังดูข้อความเก่า ไม่ต้องเลื่อนลงล่างสุดเมื่อโหลดเสร็จ
+    stick.current = false;
+    onLoadOlder();
+  }
 
   const last = messages.at(-1);
 
@@ -74,9 +95,18 @@ export default function MessageList({
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+        const top = el.scrollTop;
+        stick.current = el.scrollHeight - top - el.clientHeight < 120;
+        // ถึงด้านบนสุดแล้วขอข้อความเก่าเพิ่ม
+        if (top < 80) askOlder();
       }}
     >
+      {(hasMore || loadingOlder) && (
+        <button className="load-older" onClick={() => askOlder()} disabled={loadingOlder}>
+          {loadingOlder ? 'กำลังโหลดข้อความเก่า…' : 'โหลดข้อความเก่ากว่านี้'}
+        </button>
+      )}
+
       {messages.map((m, i) => {
         const mine = m.userId === me.id;
         const prev = messages[i - 1];

@@ -9,6 +9,15 @@ import StoragePanel from './StoragePanel';
 
 type Props = { user: User; room: Room; onBack: () => void; onLogout: () => void };
 
+// รวมรายการข้อความแบบไม่ซ้ำ เรียงจากเก่าไปใหม่
+function mergeMessages(current: Message[], incoming: Message[]): Message[] {
+  if (incoming.length === 0) return current;
+  const map = new Map(current.map((m) => [m.id, m]));
+  for (const message of incoming) map.set(message.id, message);
+  const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...map.values()].sort((a, b) => a.createdAt - b.createdAt || byId(a.id, b.id));
+}
+
 export default function RoomView({ user, room, onBack, onLogout }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -20,19 +29,86 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
   const [copied, setCopied] = useState(false);
   const [view, setView] = useState<'chat' | 'tasks'>('chat');
   const [ready, setReady] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const alive = useRef(true);
+  const loadingOlderRef = useRef(false);
+  const messagesRef = useRef<Message[]>([]);
 
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // โหลดช่วงล่าสุด (50 ข้อความ) ใช้ตอนเปิดห้องครั้งแรก
   const load = useCallback(async () => {
     try {
       const [m, t] = await Promise.all([api.messages(room.id), api.tasks(room.id)]);
       if (!alive.current) return;
       setMessages(m.messages);
+      setHasMore(m.hasMore);
       setTasks(t.tasks);
       setError('');
       setReady(true);
     } catch (e) {
       if (isUnauthorized(e)) return onLogout();
       if (alive.current) setError('การเชื่อมต่อขาดหาย กำลังลองใหม่…');
+    }
+  }, [room.id, onLogout]);
+
+  // ถามเฉพาะข้อความที่ใหม่กว่าข้อความสุดท้ายที่มีอยู่
+  const poll = useCallback(async () => {
+    const last = messagesRef.current.at(-1);
+    if (!last) {
+      await load();
+      return;
+    }
+
+    try {
+      const result = await api.newMessages(room.id, { createdAt: last.createdAt, id: last.id });
+      if (!alive.current) return;
+
+      // มีข้อความใหม่เกินหนึ่งรอบ ให้เริ่มโหลดใหม่ทั้งช่วงล่าสุด
+      if (result.hasMore) {
+        await load();
+        return;
+      }
+
+      if (result.messages.length > 0 || result.deletedIds.length > 0) {
+        const gone = new Set(result.deletedIds);
+        setMessages((prev) =>
+          mergeMessages(
+            prev.filter((m) => !gone.has(m.id)),
+            result.messages,
+          ),
+        );
+      }
+
+      const t = await api.tasks(room.id);
+      if (alive.current) setTasks(t.tasks);
+    } catch (e) {
+      if (isUnauthorized(e)) return onLogout();
+      if (alive.current) setError('การเชื่อมต่อขาดหาย กำลังลองใหม่…');
+    }
+  }, [room.id, load, onLogout]);
+
+  // เลื่อนขึ้นดูข้อความเก่า: ขอเพิ่มอีกช่วง
+  const loadOlder = useCallback(async () => {
+    const first = messagesRef.current[0];
+    if (!first || loadingOlderRef.current) return;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const result = await api.olderMessages(room.id, { createdAt: first.createdAt, id: first.id });
+      if (!alive.current) return;
+      setMessages((prev) => mergeMessages(result.messages, prev));
+      setHasMore(result.hasMore);
+    } catch (e) {
+      if (isUnauthorized(e)) return onLogout();
+      if (alive.current) setError((e as Error).message);
+    } finally {
+      loadingOlderRef.current = false;
+      if (alive.current) setLoadingOlder(false);
     }
   }, [room.id, onLogout]);
 
@@ -51,12 +127,13 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
     setReady(false);
     load();
     loadMembers();
-    const timer = setInterval(load, 1500);
+    // ถามซ้ำทุก 1.5 วินาที แต่ขอเฉพาะข้อความใหม่ ไม่ดึงทั้งห้อง
+    const timer = setInterval(poll, 1500);
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [load, loadMembers]);
+  }, [load, loadMembers, poll]);
 
   async function send(payload: {
     kind: Kind;
@@ -65,15 +142,15 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
     lat?: number;
     lng?: number;
   }) {
-    await api.send(room.id, payload);
-    await load();
+    const message = await api.send(room.id, payload);
+    setMessages((prev) => mergeMessages(prev, [message]));
   }
 
   async function deleteMessage(message: Message) {
     if (!window.confirm('ลบข้อความนี้และไฟล์แนบหรือไม่?')) return;
     try {
       await api.deleteMessage(room.id, message.id);
-      await load();
+      setMessages((prev) => prev.filter((m) => m.id !== message.id));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -182,6 +259,9 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
             loading={!ready}
             canDelete={room.ownerId === user.id}
             onDelete={deleteMessage}
+            hasMore={hasMore}
+            loadingOlder={loadingOlder}
+            onLoadOlder={loadOlder}
           />
           <Composer roomId={room.id} author={user.name} onSend={send} onError={setError} />
         </section>
