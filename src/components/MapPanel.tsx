@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import type { LocationPin } from '../api';
 import { api } from '../api';
 
@@ -10,17 +12,23 @@ const when = (ms: number) =>
     minute: '2-digit',
   }).format(new Date(ms));
 
-// แผนที่พร้อมหมุดหนึ่งจุด (OpenStreetMap ฝังในหน้าเว็บ)
-function mapSrc(lat: number, lng: number) {
-  const d = 0.004;
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${lng - d}%2C${lat - d}%2C${lng + d}%2C${lat + d}&layer=mapnik&marker=${lat}%2C${lng}`;
-}
+// หมุดใช้รูปอิโมจิ จึงไม่ต้องโหลดไฟล์รูปเพิ่ม
+const pinIcon = L.divIcon({
+  className: 'pin-marker',
+  html: '<span>📍</span>',
+  iconSize: [26, 26],
+  iconAnchor: [13, 25],
+  popupAnchor: [0, -22],
+});
 
 export default function MapPanel({ roomId }: { roomId: string }) {
   const [pins, setPins] = useState<LocationPin[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [mapReady, setMapReady] = useState(0);
+  const mapRef = useRef<L.Map | null>(null);
+  const markersRef = useRef(new Map<string, L.Marker>());
 
   const load = useCallback(async () => {
     try {
@@ -40,7 +48,58 @@ export default function MapPanel({ roomId }: { roomId: string }) {
     load();
   }, [load]);
 
-  const selected = pins.find((p) => p.id === selectedId) ?? pins[0];
+  // สร้างแผนที่เมื่อกล่องถูกใส่ลงหน้าเว็บแล้ว (กล่องจะเกิดหลังโหลดหมุดเสร็จ)
+  const setBox = useCallback((box: HTMLDivElement | null) => {
+    if (mapRef.current) {
+      mapRef.current.remove();
+      mapRef.current = null;
+      markersRef.current.clear();
+    }
+    if (!box) return;
+
+    const map = L.map(box, { scrollWheelZoom: true }).setView([13.7563, 100.5018], 6);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© ผู้ร่วมสร้างแผนที่ OpenStreetMap',
+    }).addTo(map);
+    mapRef.current = map;
+
+    // รอให้กล่องได้ขนาดจริงก่อนวาด
+    setTimeout(() => map.invalidateSize(), 200);
+    setMapReady((n) => n + 1);
+  }, []);
+
+  // ใส่หมุดทุกจุด แล้วซูมให้เห็นครบ
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    markersRef.current.forEach((marker) => marker.remove());
+    markersRef.current.clear();
+    if (pins.length === 0) return;
+
+    const bounds = L.latLngBounds([]);
+    for (const pin of pins) {
+      const marker = L.marker([pin.lat, pin.lng], { icon: pinIcon, title: pin.author })
+        .addTo(map)
+        .bindPopup(
+          `<strong>${pin.author}</strong><br>${when(pin.createdAt)}<br>${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`,
+        );
+      marker.on('click', () => setSelectedId(pin.id));
+      markersRef.current.set(pin.id, marker);
+      bounds.extend([pin.lat, pin.lng]);
+    }
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+  }, [pins, mapReady]);
+
+  function select(pin: LocationPin) {
+    setSelectedId(pin.id);
+    const map = mapRef.current;
+    const marker = markersRef.current.get(pin.id);
+    if (!map || !marker) return;
+    map.setView(marker.getLatLng(), Math.max(map.getZoom(), 15));
+    marker.openPopup();
+  }
 
   return (
     <section className="mapview">
@@ -56,38 +115,26 @@ export default function MapPanel({ roomId }: { roomId: string }) {
 
       {loading ? (
         <p className="muted small">กำลังโหลด…</p>
-      ) : !selected ? (
+      ) : !pins.length ? (
         error ? null : (
-        <div className="empty">
-          <h2>ยังไม่มีหมุดในห้องนี้</h2>
-          <p className="muted small">กดปุ่ม 📍 ในช่องพิมพ์ข้อความเพื่อแชร์ตำแหน่งของคุณ</p>
-        </div>
+          <div className="empty">
+            <h2>ยังไม่มีหมุดในห้องนี้</h2>
+            <p className="muted small">กดปุ่ม 📍 ในช่องพิมพ์ข้อความเพื่อแชร์ตำแหน่งของคุณ</p>
+          </div>
         )
       ) : (
         <div className="mapview-body">
           <div className="map-col">
-            <iframe
-              className="map-frame"
-              src={mapSrc(selected.lat, selected.lng)}
-              title="แผนที่ตำแหน่งที่แชร์"
-              loading="lazy"
-            />
-            <a
-              className="map-link"
-              href={`https://www.openstreetmap.org/?mlat=${selected.lat}&mlon=${selected.lng}#map=17/${selected.lat}/${selected.lng}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              เปิดหมุดที่เลือกในแผนที่ ↗
-            </a>
+            <div className="map-box" ref={setBox} />
+            <p className="muted small">กดหมุดบนแผนที่หรือในรายการเพื่อดูรายละเอียด</p>
           </div>
 
           <ul className="pin-list">
             {pins.map((pin) => (
               <li key={pin.id}>
                 <button
-                  className={pin.id === selected.id ? 'pin-item active' : 'pin-item'}
-                  onClick={() => setSelectedId(pin.id)}
+                  className={pin.id === selectedId ? 'pin-item active' : 'pin-item'}
+                  onClick={() => select(pin)}
                 >
                   <span className="pin-mark">📍</span>
                   <span className="pin-info">
