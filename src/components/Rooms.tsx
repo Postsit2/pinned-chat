@@ -82,7 +82,7 @@ export default function Rooms({ user, onOpen, onLogout }: Props) {
                       <span className="room-info">
                         <span className="room-name">{room.name}</span>
                         <span className="muted small">
-                          {room.memberCount ?? 0} สมาชิก · รหัส {room.inviteCode}
+                          {room.memberCount ?? 0} สมาชิก
                         </span>
                       </span>
                       <span className="chev">›</span>
