@@ -1,0 +1,122 @@
+import { useEffect, useRef } from 'react';
+import type { Message, User } from '../api';
+
+const time = (ms: number) =>
+  new Intl.DateTimeFormat('th-TH', { hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+
+const day = (ms: number) =>
+  new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short' }).format(new Date(ms));
+
+function LocationCard({ lat, lng }: { lat: number; lng: number }) {
+  const d = 0.004;
+  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${lng - d}%2C${lat - d}%2C${lng + d}%2C${lat + d}&layer=mapnik&marker=${lat}%2C${lng}`;
+  return (
+    <div className="location">
+      <iframe src={src} title="แผนที่ตำแหน่งที่แชร์" loading="lazy" />
+      <a
+        className="map-link"
+        href={`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        เปิดในแผนที่ ↗
+      </a>
+    </div>
+  );
+}
+
+export default function MessageList({
+  messages,
+  me,
+  loading,
+  canDelete = false,
+  onDelete,
+}: {
+  messages: Message[];
+  me: User;
+  loading: boolean;
+  canDelete?: boolean;
+  onDelete?: (message: Message) => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !stick.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages]);
+
+  const last = messages.at(-1);
+
+  if (loading) {
+    return (
+      <div className="messages">
+        <p className="empty">กำลังโหลดข้อความ…</p>
+      </div>
+    );
+  }
+
+  if (messages.length === 0) {
+    return (
+      <div className="messages">
+        <div className="empty-card">
+          <h2>ยังไม่มีข้อความ</h2>
+          <p className="muted">พิมพ์ข้อความ ส่งรูป ส่งวิดีโอ หรือแชร์ตำแหน่งของคุณ</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="messages"
+      ref={box}
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      }}
+    >
+      {messages.map((m, i) => {
+        const mine = m.userId === me.id;
+        const prev = messages[i - 1];
+        const newDay = !prev || day(prev.createdAt) !== day(m.createdAt);
+        return (
+          <div key={m.id}>
+            {newDay && <div className="day">{day(m.createdAt)}</div>}
+            <div className={mine ? 'row mine' : 'row'}>
+              {!mine && <span className="avatar small-avatar">{m.author.slice(0, 1).toUpperCase()}</span>}
+              <div className="bubble-wrap">
+                <div className="meta">
+                  <span className="who">{mine ? 'คุณ' : m.author}</span>
+                  <span className="time">{time(m.createdAt)}</span>
+                  {canDelete && onDelete && (
+                    <button className="msg-del" title="ลบข้อความนี้" onClick={() => onDelete(m)}>
+                      ลบ
+                    </button>
+                  )}
+                </div>
+                <div className={m.kind === 'text' ? 'bubble' : 'bubble media'}>
+                  {m.kind === 'text' && <p>{m.body}</p>}
+                  {m.kind === 'image' && m.mediaUrl && (
+                    <a href={m.mediaUrl} target="_blank" rel="noreferrer">
+                      <img src={m.mediaUrl} alt={m.body || 'รูปภาพ'} loading="lazy" />
+                    </a>
+                  )}
+                  {m.kind === 'video' && m.mediaUrl && (
+                    <video src={m.mediaUrl} controls playsInline preload="metadata" />
+                  )}
+                  {m.kind === 'location' && m.lat !== null && m.lng !== null && (
+                    <LocationCard lat={m.lat} lng={m.lng} />
+                  )}
+                  {m.kind !== 'text' && m.body && <p className="caption">{m.body}</p>}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      {last && <div className="end" />}
+    </div>
+  );
+}

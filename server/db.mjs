@@ -1,0 +1,393 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+const dataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+fs.mkdirSync(dataDir, { recursive: true });
+
+export const db = new DatabaseSync(path.join(dataDir, 'chat.db'));
+db.exec('PRAGMA journal_mode = WAL');
+db.exec('PRAGMA foreign_keys = ON');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    passwordHash TEXT NOT NULL,
+    passwordSalt TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    userId TEXT NOT NULL,
+    expiresAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS rooms (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    inviteCode TEXT NOT NULL UNIQUE,
+    ownerId TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS members (
+    roomId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    joinedAt INTEGER NOT NULL,
+    PRIMARY KEY (roomId, userId)
+  );
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    author TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    body TEXT,
+    mediaUrl TEXT,
+    lat REAL,
+    lng REAL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS tasks (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    done INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS auth_attempts (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    firstAt INTEGER NOT NULL,
+    blockedUntil INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS password_resets (
+    id TEXT PRIMARY KEY,
+    userId TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    expiresAt INTEGER NOT NULL,
+    usedAt INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS uploads (
+    name TEXT PRIMARY KEY,
+    roomId TEXT NOT NULL,
+    userId TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+`);
+
+// ----- เพิ่มคอลัมน์ห้องและผู้ใช้ให้ฐานข้อมูลเดิม (ถ้ามี) -----
+const columns = (table) => db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+
+for (const [table, column, type] of [
+  ['messages', 'roomId', 'TEXT'],
+  ['messages', 'userId', 'TEXT'],
+  ['tasks', 'roomId', 'TEXT'],
+  ['tasks', 'userId', 'TEXT'],
+  ['members', 'role', "TEXT NOT NULL DEFAULT 'member'"],
+]) {
+  const names = columns(table);
+  if (!names.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+}
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS messages_room ON messages (roomId, createdAt);
+  CREATE INDEX IF NOT EXISTS tasks_room ON tasks (roomId, createdAt);
+  CREATE INDEX IF NOT EXISTS members_user ON members (userId);
+`);
+
+/* ---------- รหัสผ่าน ---------- */
+
+export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { hash, salt };
+}
+
+export function checkPassword(password, hash, salt) {
+  const test = crypto.scryptSync(password, salt, 64);
+  const known = Buffer.from(hash, 'hex');
+  return known.length === test.length && crypto.timingSafeEqual(known, test);
+}
+
+/* ---------- ผู้ใช้และเซสชัน ---------- */
+
+const newId = () => crypto.randomUUID();
+
+export function createUser({ email, name, password }) {
+  const { hash, salt } = hashPassword(password);
+  const user = { id: newId(), email: email.toLowerCase(), name, createdAt: Date.now() };
+  db.prepare(
+    'INSERT INTO users (id, email, name, passwordHash, passwordSalt, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(user.id, user.email, user.name, hash, salt, user.createdAt);
+  return user;
+}
+
+export function findUserByEmail(email) {
+  return db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).toLowerCase());
+}
+
+export function publicUser(row) {
+  return row ? { id: row.id, name: row.name, email: row.email } : null;
+}
+
+export function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  db.prepare('INSERT INTO sessions (id, userId, expiresAt) VALUES (?, ?, ?)').run(token, userId, expiresAt);
+  return { token, expiresAt };
+}
+
+export function findSession(token) {
+  if (!token) return null;
+  const row = db
+    .prepare(
+      `SELECT s.expiresAt AS expiresAt, u.id AS id, u.name AS name, u.email AS email
+       FROM sessions s JOIN users u ON u.id = s.userId WHERE s.id = ?`,
+    )
+    .get(token);
+  if (!row) return null;
+  if (row.expiresAt < Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
+    return null;
+  }
+  return { id: row.id, name: row.name, email: row.email };
+}
+
+export function deleteSession(token) {
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(token);
+}
+
+export function deleteUserSessions(userId) {
+  db.prepare('DELETE FROM sessions WHERE userId = ?').run(userId);
+}
+
+export function setUserPassword(userId, password) {
+  const { hash, salt } = hashPassword(password);
+  db.prepare('UPDATE users SET passwordHash = ?, passwordSalt = ? WHERE id = ?').run(hash, salt, userId);
+}
+
+/* ---------- จำกัดจำนวนครั้งที่ใส่รหัสผ่านผิด ---------- */
+
+// คืนจำนวนมิลลิวินาทีที่ยังถูกบล็อกอยู่ (0 = ไม่ได้ถูกบล็อก)
+export function blockedFor(key) {
+  const row = db.prepare('SELECT blockedUntil FROM auth_attempts WHERE key = ?').get(key);
+  if (!row?.blockedUntil) return 0;
+  return Math.max(0, row.blockedUntil - Date.now());
+}
+
+export function recordFailure(key, { max = 5, windowMs = 15 * 60 * 1000, blockMs = 15 * 60 * 1000 } = {}) {
+  const now = Date.now();
+  const row = db.prepare('SELECT * FROM auth_attempts WHERE key = ?').get(key);
+
+  if (!row || now - row.firstAt > windowMs) {
+    db.prepare(
+      `INSERT INTO auth_attempts (key, count, firstAt, blockedUntil) VALUES (?, 1, ?, NULL)
+       ON CONFLICT(key) DO UPDATE SET count = 1, firstAt = excluded.firstAt, blockedUntil = NULL`,
+    ).run(key, now);
+    return { blockedMs: 0, remaining: max - 1 };
+  }
+
+  const count = row.count + 1;
+  const blockedUntil = count >= max ? now + blockMs : null;
+  db.prepare('UPDATE auth_attempts SET count = ?, blockedUntil = ? WHERE key = ?').run(count, blockedUntil, key);
+  return { blockedMs: blockedUntil ? blockMs : 0, remaining: Math.max(0, max - count) };
+}
+
+export function clearFailures(key) {
+  db.prepare('DELETE FROM auth_attempts WHERE key = ?').run(key);
+}
+
+/* ---------- ตั้งรหัสผ่านใหม่ ---------- */
+
+export function createPasswordReset(userId, ttlMs = 30 * 60 * 1000) {
+  db.prepare('DELETE FROM password_resets WHERE userId = ? AND usedAt IS NULL').run(userId);
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  db.prepare('INSERT INTO password_resets (id, userId, createdAt, expiresAt) VALUES (?, ?, ?, ?)').run(
+    token,
+    userId,
+    now,
+    now + ttlMs,
+  );
+  return token;
+}
+
+export function findPasswordReset(token) {
+  if (!token) return null;
+  const row = db.prepare('SELECT * FROM password_resets WHERE id = ?').get(String(token));
+  if (!row || row.usedAt || row.expiresAt < Date.now()) return null;
+  return row;
+}
+
+export function usePasswordReset(token) {
+  db.prepare('UPDATE password_resets SET usedAt = ? WHERE id = ?').run(Date.now(), String(token));
+}
+
+/* ---------- ห้อง ---------- */
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function makeCode() {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    let code = '';
+    const bytes = crypto.randomBytes(6);
+    for (const byte of bytes) code += CODE_CHARS[byte % CODE_CHARS.length];
+    if (!db.prepare('SELECT 1 FROM rooms WHERE inviteCode = ?').get(code)) return code;
+  }
+  throw new Error('สร้างรหัสเชิญไม่สำเร็จ');
+}
+
+export function createRoom({ name, ownerId }) {
+  const room = { id: newId(), name, inviteCode: makeCode(), ownerId, createdAt: Date.now() };
+  db.prepare('INSERT INTO rooms (id, name, inviteCode, ownerId, createdAt) VALUES (?, ?, ?, ?, ?)').run(
+    room.id,
+    room.name,
+    room.inviteCode,
+    room.ownerId,
+    room.createdAt,
+  );
+  // เจ้าของห้องคือ rooms.ownerId บทบาท owner ไม่ต้องเก็บซ้ำใน members
+  addMember(room.id, ownerId);
+  return room;
+}
+
+export function addMember(roomId, userId) {
+  db.prepare('INSERT OR IGNORE INTO members (roomId, userId, joinedAt) VALUES (?, ?, ?)').run(
+    roomId,
+    userId,
+    Date.now(),
+  );
+}
+
+export function isMember(roomId, userId) {
+  return !!db.prepare('SELECT 1 FROM members WHERE roomId = ? AND userId = ?').get(roomId, userId);
+}
+
+export function findRoomByCode(code) {
+  return db.prepare('SELECT * FROM rooms WHERE inviteCode = ?').get(String(code).trim().toUpperCase());
+}
+
+export function findRoom(roomId) {
+  return db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
+}
+
+export function listRoomsForUser(userId) {
+  return db
+    .prepare(
+      `SELECT r.*, (SELECT COUNT(*) FROM members m2 WHERE m2.roomId = r.id) AS memberCount
+       FROM rooms r JOIN members m ON m.roomId = r.id
+       WHERE m.userId = ? ORDER BY r.createdAt DESC`,
+    )
+    .all(userId);
+}
+
+export function listMembers(roomId) {
+  return db
+    .prepare(
+      `SELECT u.id, u.name, m.role FROM members m JOIN users u ON u.id = m.userId
+       WHERE m.roomId = ? ORDER BY m.joinedAt ASC`,
+    )
+    .all(roomId);
+}
+
+export function setMemberRole(roomId, userId, role) {
+  db.prepare('UPDATE members SET role = ? WHERE roomId = ? AND userId = ?').run(role, roomId, userId);
+}
+
+export function removeMember(roomId, userId) {
+  db.prepare('DELETE FROM members WHERE roomId = ? AND userId = ?').run(roomId, userId);
+}
+
+/* ---------- ไฟล์ที่อัปโหลด ---------- */
+
+export function recordUpload({ name, roomId, userId, mime }) {
+  db.prepare('INSERT INTO uploads (name, roomId, userId, mime, createdAt) VALUES (?, ?, ?, ?, ?)').run(
+    name,
+    roomId,
+    userId,
+    mime,
+    Date.now(),
+  );
+}
+
+export function findUpload(name) {
+  return db.prepare('SELECT * FROM uploads WHERE name = ?').get(name);
+}
+
+export function deleteUploadRow(name) {
+  db.prepare('DELETE FROM uploads WHERE name = ?').run(name);
+}
+
+/* ---------- ข้อความ ---------- */
+
+export function insertMessage({ roomId, userId, author, kind, body, mediaUrl, lat, lng }) {
+  const row = {
+    id: newId(),
+    roomId,
+    userId,
+    author,
+    kind,
+    body: body || null,
+    mediaUrl: mediaUrl || null,
+    lat: lat ?? null,
+    lng: lng ?? null,
+    createdAt: Date.now(),
+  };
+  db.prepare(
+    `INSERT INTO messages (id, roomId, userId, author, kind, body, mediaUrl, lat, lng, createdAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(row.id, row.roomId, row.userId, row.author, row.kind, row.body, row.mediaUrl, row.lat, row.lng, row.createdAt);
+  return row;
+}
+
+export function findMessage(id) {
+  return db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+}
+
+export function deleteMessage(id) {
+  db.prepare('DELETE FROM messages WHERE id = ?').run(id);
+}
+
+// นับข้อความอื่นที่ยังใช้ไฟล์เดียวกัน ก่อนลบไฟล์จากเครื่อง
+export function countMediaRefs(mediaUrl) {
+  return db.prepare('SELECT COUNT(*) AS total FROM messages WHERE mediaUrl = ?').get(mediaUrl).total;
+}
+
+export function listMessages(roomId, limit = 300) {
+  return db
+    .prepare(
+      `SELECT * FROM (
+         SELECT * FROM messages WHERE roomId = ? ORDER BY createdAt DESC LIMIT ?
+       ) ORDER BY createdAt ASC`,
+    )
+    .all(roomId, limit);
+}
+
+/* ---------- งาน ---------- */
+
+export function insertTask({ roomId, userId, title, author }) {
+  const row = { id: newId(), roomId, userId, title, author, done: 0, pinned: 0, createdAt: Date.now() };
+  db.prepare(
+    'INSERT INTO tasks (id, roomId, userId, title, author, done, pinned, createdAt) VALUES (?, ?, ?, ?, ?, 0, 0, ?)',
+  ).run(row.id, row.roomId, row.userId, row.title, row.author, row.createdAt);
+  return row;
+}
+
+export function listTasks(roomId) {
+  return db
+    .prepare('SELECT * FROM tasks WHERE roomId = ? ORDER BY pinned DESC, done ASC, createdAt DESC')
+    .all(roomId);
+}
+
+export function findTask(id) {
+  return db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+}
+
+export function updateTask(id, { done, pinned }) {
+  db.prepare('UPDATE tasks SET done = ?, pinned = ? WHERE id = ?').run(done, pinned, id);
+  return findTask(id);
+}
+
+export function deleteTask(id) {
+  db.prepare('DELETE FROM tasks WHERE id = ?').run(id);
+}

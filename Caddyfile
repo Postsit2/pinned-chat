@@ -1,0 +1,12 @@
+# ตั้งค่า CHAT_DOMAIN ใน .env ให้เป็นโดเมนจริงก่อนใช้งาน
+# ถ้าเป็น localhost จะได้ HTTPS แบบคีย์ที่ Caddy สร้างเอง (เบราว์เซอร์จะเตือน)
+{$CHAT_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# อัปโหลดวิดีโอได้ถึง 120 MB
+	request_body {
+		max_size 130MB
+	}
+
+	reverse_proxy app:3001
+}

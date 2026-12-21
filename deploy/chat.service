@@ -1,0 +1,24 @@
+[Unit]
+Description=Pinned Chat server
+After=network.target
+
+[Service]
+Type=simple
+User=chat
+WorkingDirectory=/opt/pinned-chat
+Environment=NODE_ENV=production
+Environment=PORT=3001
+Environment=DATA_DIR=/var/lib/pinned-chat/data
+Environment=UPLOADS_DIR=/var/lib/pinned-chat/data/uploads
+EnvironmentFile=-/opt/pinned-chat/.env
+# ใช้ HOST=127.0.0.1 ใน .env ได้ถ้าเข้าทาง tailscale serve เท่านั้น
+ExecStart=/usr/bin/env node server/index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/pinned-chat
+
+[Install]
+WantedBy=multi-user.target

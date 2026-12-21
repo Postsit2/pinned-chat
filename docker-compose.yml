@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: 3001
+      DATA_DIR: /app/data
+      UPLOADS_DIR: /app/data/uploads
+    volumes:
+      - chat-data:/app/data
+    expose:
+      - '3001'
+    ports:
+      # เปิดให้เครื่องนี้เท่านั้น ใช้กับ tailscale serve หรือทดสอบในเครื่อง
+      - '127.0.0.1:3001:3001'
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      CHAT_DOMAIN: ${CHAT_DOMAIN:-localhost}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  chat-data:
+  caddy-data:
+  caddy-config:

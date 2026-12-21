@@ -1,0 +1,126 @@
+export type Kind = 'text' | 'image' | 'video' | 'location';
+
+export type User = { id: string; name: string; email: string };
+
+export type Room = {
+  id: string;
+  name: string;
+  inviteCode: string;
+  ownerId: string;
+  createdAt: number;
+  memberCount?: number;
+};
+
+export type Member = { id: string; name: string; role: 'owner' | 'admin' | 'member' };
+
+export type Message = {
+  id: string;
+  roomId: string;
+  userId: string;
+  author: string;
+  kind: Kind;
+  body: string | null;
+  mediaUrl: string | null;
+  lat: number | null;
+  lng: number | null;
+  createdAt: number;
+};
+
+export type Task = {
+  id: string;
+  roomId: string;
+  userId: string;
+  title: string;
+  author: string;
+  done: number;
+  pinned: number;
+  createdAt: number;
+};
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const isUnauthorized = (e: unknown) => e instanceof ApiError && e.status === 401;
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError((data as { error?: string }).error || 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้', res.status);
+  }
+  return res.json() as Promise<T>;
+}
+
+const post = <T>(url: string, body?: unknown) =>
+  fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  }).then((r) => json<T>(r));
+
+export const api = {
+  me: () => fetch('/api/me').then((r) => json<{ user: User }>(r)),
+
+  register: (email: string, name: string, password: string) =>
+    post<{ user: User }>('/api/auth/register', { email, name, password }),
+
+  login: (email: string, password: string) => post<{ user: User }>('/api/auth/login', { email, password }),
+
+  logout: () => post<{ ok: true }>('/api/auth/logout'),
+
+  forgot: (email: string) => post<{ ok: true; mailSent: boolean }>('/api/auth/forgot', { email }),
+
+  resetPassword: (token: string, password: string) => post<{ ok: true }>('/api/auth/reset', { token, password }),
+
+  rooms: () => fetch('/api/rooms').then((r) => json<{ rooms: Room[] }>(r)),
+
+  createRoom: (name: string) => post<{ room: Room }>('/api/rooms', { name }),
+
+  joinRoom: (code: string) => post<{ room: Room }>('/api/rooms/join', { code }),
+
+  room: (roomId: string) => fetch(`/api/rooms/${roomId}`).then((r) => json<{ room: Room; members: Member[] }>(r)),
+
+  setRole: (roomId: string, userId: string, role: 'admin' | 'member') =>
+    fetch(`/api/rooms/${roomId}/members/${userId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ role }),
+    }).then((r) => json<{ members: Member[] }>(r)),
+
+  leave: (roomId: string) => post<{ ok: true }>(`/api/rooms/${roomId}/leave`),
+
+  messages: (roomId: string) =>
+    fetch(`/api/rooms/${roomId}/messages`).then((r) => json<{ messages: Message[] }>(r)),
+
+  send: (roomId: string, payload: { kind: Kind; body?: string; mediaUrl?: string; lat?: number; lng?: number }) =>
+    post<Message>(`/api/rooms/${roomId}/messages`, payload),
+
+  deleteMessage: (roomId: string, id: string) =>
+    fetch(`/api/rooms/${roomId}/messages/${id}`, { method: 'DELETE' }).then((r) => json(r)),
+
+  upload: (roomId: string, file: File) =>
+    fetch(`/api/rooms/${roomId}/upload`, {
+      method: 'POST',
+      headers: { 'content-type': file.type },
+      body: file,
+    }).then((r) => json<{ url: string; kind: 'image' | 'video' }>(r)),
+
+  tasks: (roomId: string) =>
+    fetch(`/api/rooms/${roomId}/tasks`).then((r) => json<{ tasks: Task[] }>(r)),
+
+  addTask: (roomId: string, title: string) => post<Task>(`/api/rooms/${roomId}/tasks`, { title }),
+
+  updateTask: (roomId: string, id: string, patch: { done?: boolean; pinned?: boolean }) =>
+    fetch(`/api/rooms/${roomId}/tasks/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).then((r) => json<Task>(r)),
+
+  deleteTask: (roomId: string, id: string) =>
+    fetch(`/api/rooms/${roomId}/tasks/${id}`, { method: 'DELETE' }).then((r) => json(r)),
+};
