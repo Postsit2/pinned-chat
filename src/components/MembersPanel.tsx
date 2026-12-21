@@ -15,6 +15,7 @@ type Props = {
   onClose: () => void;
   onSetRole: (userId: string, role: 'admin' | 'member') => void;
   onLeave: () => void;
+  onOpenStorage: () => void;
 };
 
 export default function MembersPanel({
@@ -26,8 +27,11 @@ export default function MembersPanel({
   onClose,
   onSetRole,
   onLeave,
+  onOpenStorage,
 }: Props) {
   const isOwner = room.ownerId === meId;
+  const myRole = members.find((m) => m.id === meId)?.role;
+  const canManage = isOwner || myRole === 'admin';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -65,6 +69,12 @@ export default function MembersPanel({
         </ul>
 
         {error && <p className="warn small">{error}</p>}
+
+        {canManage && (
+          <button className="storage-btn" onClick={onOpenStorage}>
+            💾 ดูพื้นที่ใช้งาน
+          </button>
+        )}
 
         {isOwner ? (
           <p className="muted small">คุณเป็นเจ้าของห้อง จึงออกจากห้องไม่ได้ แต่ตั้งสมาชิกเป็นผู้ดูแลได้</p>

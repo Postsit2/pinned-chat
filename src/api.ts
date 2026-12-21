@@ -26,6 +26,20 @@ export type Message = {
   createdAt: number;
 };
 
+export type BackupFile = { name: string; bytes: number; createdAt: number };
+
+export type StorageInfo = {
+  room: { name: string; bytes: number; files: number };
+  quotaBytes: number;
+  percent: number;
+  uploads: { bytes: number; files: number };
+  databaseBytes: number;
+  maxFileBytes: number;
+  freeDiskBytes: number | null;
+  backups: BackupFile[];
+  backupKeep: number;
+};
+
 export type Task = {
   id: string;
   roomId: string;
@@ -92,6 +106,8 @@ export const api = {
     }).then((r) => json<{ members: Member[] }>(r)),
 
   leave: (roomId: string) => post<{ ok: true }>(`/api/rooms/${roomId}/leave`),
+
+  storage: (roomId: string) => fetch(`/api/rooms/${roomId}/storage`).then((r) => json<StorageInfo>(r)),
 
   messages: (roomId: string) =>
     fetch(`/api/rooms/${roomId}/messages`).then((r) => json<{ messages: Message[] }>(r)),

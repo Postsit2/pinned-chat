@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-const dataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
+export const dataDir = process.env.DATA_DIR || path.join(process.cwd(), 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
 export const db = new DatabaseSync(path.join(dataDir, 'chat.db'));
@@ -85,6 +85,7 @@ for (const [table, column, type] of [
   ['tasks', 'roomId', 'TEXT'],
   ['tasks', 'userId', 'TEXT'],
   ['members', 'role', "TEXT NOT NULL DEFAULT 'member'"],
+  ['uploads', 'size', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const names = columns(table);
   if (!names.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
@@ -300,14 +301,40 @@ export function removeMember(roomId, userId) {
 
 /* ---------- ไฟล์ที่อัปโหลด ---------- */
 
-export function recordUpload({ name, roomId, userId, mime }) {
-  db.prepare('INSERT INTO uploads (name, roomId, userId, mime, createdAt) VALUES (?, ?, ?, ?, ?)').run(
+export function recordUpload({ name, roomId, userId, mime, size = 0 }) {
+  db.prepare('INSERT INTO uploads (name, roomId, userId, mime, size, createdAt) VALUES (?, ?, ?, ?, ?, ?)').run(
     name,
     roomId,
     userId,
     mime,
+    size,
     Date.now(),
   );
+}
+
+// พื้นที่ที่ไฟล์ของห้องนี้ใช้ไป (ไบต์ และจำนวนไฟล์)
+export function roomUsage(roomId) {
+  return db
+    .prepare('SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS files FROM uploads WHERE roomId = ?')
+    .get(roomId);
+}
+
+// พื้นที่ที่ไฟล์ทุกห้องใช้ไปบนเซิร์ฟเวอร์นี้
+export function totalUsage() {
+  return db.prepare('SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS files FROM uploads').get();
+}
+
+// ใช้เติมขนาดไฟล์ให้ข้อมูลเดิมที่ยังไม่มีตัวเลขขนาด (อัปเดตจากฐานข้อมูลเวอร์ชันก่อน)
+export function uploadsWithoutSize() {
+  return db.prepare('SELECT name FROM uploads WHERE size = 0').all();
+}
+
+export function updateUploadSize(name, size) {
+  db.prepare('UPDATE uploads SET size = ? WHERE name = ?').run(size, name);
+}
+
+export function findMember(roomId, userId) {
+  return db.prepare('SELECT * FROM members WHERE roomId = ? AND userId = ?').get(roomId, userId);
 }
 
 export function findUpload(name) {

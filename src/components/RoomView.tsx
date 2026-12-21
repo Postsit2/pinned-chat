@@ -5,6 +5,7 @@ import MessageList from './MessageList';
 import Composer from './Composer';
 import TaskPanel from './TaskPanel';
 import MembersPanel from './MembersPanel';
+import StoragePanel from './StoragePanel';
 
 type Props = { user: User; room: Room; onBack: () => void; onLogout: () => void };
 
@@ -13,6 +14,7 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [showMembers, setShowMembers] = useState(false);
+  const [showStorage, setShowStorage] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
@@ -197,8 +199,14 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
           onClose={() => setShowMembers(false)}
           onSetRole={setRole}
           onLeave={leaveRoom}
+          onOpenStorage={() => {
+            setShowMembers(false);
+            setShowStorage(true);
+          }}
         />
       )}
+
+      {showStorage && <StoragePanel roomId={room.id} onClose={() => setShowStorage(false)} />}
     </div>
   );
 }

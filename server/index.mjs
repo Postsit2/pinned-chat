@@ -4,11 +4,31 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as store from './db.mjs';
+import * as storage from './storage.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..');
 const uploadsDir = process.env.UPLOADS_DIR || path.join(root, 'data', 'uploads');
 fs.mkdirSync(uploadsDir, { recursive: true });
+
+// ขนาดไฟล์สูงสุดต่อไฟล์ (เมกะไบต์)
+const MAX_FILE_MB = 120;
+
+// พื้นที่รวมของไฟล์ในแต่ละห้อง ค่าเริ่มต้น 2000 MB ตั้ง ROOM_QUOTA_MB=0 เพื่อไม่จำกัด
+function quotaBytes() {
+  const mb = Number(process.env.ROOM_QUOTA_MB);
+  if (Number.isFinite(mb) && mb >= 0) return Math.round(mb * 1024 * 1024);
+  return 2000 * 1024 * 1024;
+}
+
+// เติมขนาดไฟล์ให้ข้อมูลเดิมที่ยังไม่มีตัวเลข (ฐานข้อมูลจากเวอร์ชันก่อน)
+for (const row of store.uploadsWithoutSize()) {
+  try {
+    store.updateUploadSize(row.name, fs.statSync(path.join(uploadsDir, row.name)).size);
+  } catch {
+    // ไฟล์หายจากเครื่องแล้ว ปล่อยขนาดเป็น 0
+  }
+}
 
 const app = express();
 
@@ -256,6 +276,38 @@ app.get('/api/rooms/:roomId', needUser, needMember, (req, res) => {
   res.json({ room: roomView(req.room), members: membersView(req.room) });
 });
 
+/* ---------- พื้นที่ใช้งาน (เฉพาะเจ้าของห้องและผู้ดูแล) ---------- */
+
+function dbFileBytes() {
+  try {
+    return fs.statSync(path.join(store.dataDir, 'chat.db')).size;
+  } catch {
+    return 0;
+  }
+}
+
+app.get('/api/rooms/:roomId/storage', needUser, needMember, (req, res) => {
+  const isOwner = req.room.ownerId === req.user.id;
+  const role = store.findMember(req.room.id, req.user.id)?.role;
+  if (!isOwner && role !== 'admin') return fail(res, 403, 'เฉพาะเจ้าของห้องและผู้ดูแลเท่านั้น');
+
+  const used = store.roomUsage(req.room.id);
+  const total = store.totalUsage();
+  const quota = quotaBytes();
+
+  res.json({
+    room: { name: req.room.name, bytes: used.bytes, files: used.files },
+    quotaBytes: quota,
+    percent: quota > 0 ? Math.min(100, Math.round((used.bytes / quota) * 1000) / 10) : 0,
+    uploads: { bytes: total.bytes, files: total.files },
+    databaseBytes: dbFileBytes(),
+    maxFileBytes: MAX_FILE_MB * 1024 * 1024,
+    freeDiskBytes: storage.freeDiskBytes(),
+    backups: storage.listBackups().slice(0, 5),
+    backupKeep: storage.backupKeep(),
+  });
+});
+
 app.patch('/api/rooms/:roomId/members/:userId', needUser, needMember, (req, res) => {
   if (req.room.ownerId !== req.user.id) return fail(res, 403, 'เฉพาะเจ้าของห้องเท่านั้น');
 
@@ -292,16 +344,29 @@ app.post(
   '/api/rooms/:roomId/upload',
   needUser,
   needMember,
-  express.raw({ type: () => true, limit: '120mb' }),
+  express.raw({ type: () => true, limit: `${MAX_FILE_MB}mb` }),
   (req, res) => {
     const type = String(req.headers['content-type'] || '').split(';')[0];
     const ext = EXT[type];
     if (!ext) return fail(res, 415, 'รับได้เฉพาะไฟล์รูปภาพหรือวิดีโอ');
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) return fail(res, 400, 'ไม่พบไฟล์');
 
+    // ตรวจพื้นที่ของห้องก่อนเขียนไฟล์ลงเครื่อง
+    const size = req.body.length;
+    const quota = quotaBytes();
+    const used = store.roomUsage(req.room.id).bytes;
+    if (quota > 0 && used + size > quota) {
+      return fail(
+        res,
+        413,
+        `พื้นที่ของห้องนี้เต็มแล้ว ใช้ไป ${storage.megabytes(used)} จาก ${storage.megabytes(quota)} MB ` +
+          'กรุณาลบข้อความเก่าที่มีรูปหรือวิดีโอก่อน',
+      );
+    }
+
     const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
     fs.writeFileSync(path.join(uploadsDir, name), req.body);
-    store.recordUpload({ name, roomId: req.room.id, userId: req.user.id, mime: type });
+    store.recordUpload({ name, roomId: req.room.id, userId: req.user.id, mime: type, size });
     res.json({ url: `/uploads/${name}`, kind: type.startsWith('video/') ? 'video' : 'image' });
   },
 );
@@ -437,5 +502,7 @@ const port = Number(process.env.PORT || 3001);
 // ค่าเริ่มต้นฟังทุก network interface; ตั้ง HOST=127.0.0.1 เมื่อเข้าทาง tailscale serve เท่านั้น
 const host = process.env.HOST || '0.0.0.0';
 app.listen(port, host, () => {
-  console.log(`chat server on http://0.0.0.0:${port}`);
+  console.log(`chat server on http://${host}:${port}`);
+  // สำรองฐานข้อมูลอัตโนมัติ (ครั้งแรกทันทีที่เริ่มทำงาน แล้วตรวจซ้ำทุกชั่วโมง)
+  storage.startBackupSchedule();
 });
