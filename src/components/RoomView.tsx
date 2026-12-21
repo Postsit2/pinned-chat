@@ -6,6 +6,7 @@ import Composer from './Composer';
 import TaskPanel from './TaskPanel';
 import MembersPanel from './MembersPanel';
 import StoragePanel from './StoragePanel';
+import MapPanel from './MapPanel';
 
 type Props = { user: User; room: Room; onBack: () => void; onLogout: () => void };
 
@@ -27,7 +28,7 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [view, setView] = useState<'chat' | 'tasks'>('chat');
+  const [view, setView] = useState<'chat' | 'tasks' | 'map'>('chat');
   const [ready, setReady] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -236,12 +237,24 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
           👥 <span>{members.length}</span>
         </button>
 
+        <button
+          className="members-btn"
+          title="แผนที่ตำแหน่งที่แชร์ในห้อง"
+          aria-label="แผนที่ตำแหน่งที่แชร์ในห้อง"
+          onClick={() => setView((v) => (v === 'map' ? 'chat' : 'map'))}
+        >
+          📍
+        </button>
+
         <nav className="tabs" aria-label="สลับหน้า">
           <button className={view === 'chat' ? 'tab active' : 'tab'} onClick={() => setView('chat')}>
             แชท
           </button>
           <button className={view === 'tasks' ? 'tab active' : 'tab'} onClick={() => setView('tasks')}>
             งาน {tasks.filter((t) => t.pinned && !t.done).length > 0 && <span className="dot" />}
+          </button>
+          <button className={view === 'map' ? 'tab active' : 'tab'} onClick={() => setView('map')}>
+            แผนที่
           </button>
         </nav>
 
@@ -251,7 +264,7 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
         </button>
       </header>
 
-      <main className={view === 'chat' ? 'main show-chat' : 'main show-tasks'}>
+      <main className={`main show-${view}`}>
         <section className="chat">
           <MessageList
             messages={messages}
@@ -267,6 +280,8 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
         </section>
 
         <TaskPanel tasks={tasks} onAdd={addTask} onPatch={patchTask} onRemove={removeTask} />
+
+        {view === 'map' && <MapPanel roomId={room.id} />}
       </main>
 
       {showMembers && (

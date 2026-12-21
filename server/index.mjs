@@ -414,6 +414,12 @@ app.get('/api/rooms/:roomId/messages', needUser, needMember, (req, res) => {
   res.json(store.listLatestMessages(req.room.id, limit));
 });
 
+// ตำแหน่งที่ถูกแชร์ในห้อง ใช้ในหน้าแผนที่
+app.get('/api/rooms/:roomId/locations', needUser, needMember, (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 500);
+  res.json({ locations: store.listLocations(req.room.id, limit) });
+});
+
 app.post('/api/rooms/:roomId/messages', needUser, needMember, (req, res) => {
   const kind = String(req.body?.kind || 'text');
   const body = text(req.body?.body, 4000);

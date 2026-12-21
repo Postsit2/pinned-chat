@@ -26,6 +26,16 @@ export type Message = {
   createdAt: number;
 };
 
+// หมุดตำแหน่งที่ถูกแชร์ในห้อง (ใช้ในหน้าแผนที่)
+export type LocationPin = {
+  id: string;
+  userId: string;
+  author: string;
+  lat: number;
+  lng: number;
+  createdAt: number;
+};
+
 export type MessagePage = { messages: Message[]; hasMore: boolean; deletedIds?: string[] };
 
 // ตัวชี้ตำแหน่งสำหรับขอข้อความช่วงถัดไป (เวลาและรหัสของข้อความสุดท้ายที่เห็น)
@@ -125,6 +135,9 @@ export const api = {
     fetch(
       `/api/rooms/${roomId}/messages?after=${cursor.createdAt}&afterId=${encodeURIComponent(cursor.id)}`,
     ).then((r) => json<MessagePage & { deletedIds: string[] }>(r)),
+
+  locations: (roomId: string) =>
+    fetch(`/api/rooms/${roomId}/locations`).then((r) => json<{ locations: LocationPin[] }>(r)),
 
   send: (roomId: string, payload: { kind: Kind; body?: string; mediaUrl?: string; lat?: number; lng?: number }) =>
     post<Message>(`/api/rooms/${roomId}/messages`, payload),

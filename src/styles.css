@@ -220,6 +220,70 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .map-link { font-size: 13px; color: var(--accent); font-weight: 600; text-decoration: none; padding: 2px 4px 4px; }
 .row.mine .map-link { color: #cdeede; }
 
+/* ---------- แผนที่ ---------- */
+
+.main.show-map { grid-template-columns: 1fr; }
+.main.show-map .chat,
+.main.show-map .tasks { display: none; }
+
+.mapview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 16px 18px 18px;
+  background: var(--bg);
+}
+
+.mapview-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.mapview-head h2 { font-size: 16px; margin: 0; }
+
+.mapview-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 12px;
+}
+
+.map-col { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+
+.map-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #dfe7e3;
+}
+
+.pin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  overflow-y: auto;
+}
+
+.pin-item {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.pin-item.active { border-color: var(--accent); background: #eef7f2; }
+.pin-mark { font-size: 16px; }
+.pin-info { display: grid; min-width: 0; }
+.pin-title { font-weight: 600; font-size: 14px; }
+
 .empty, .empty-card { margin: auto; text-align: center; color: var(--muted); }
 .empty-card h2 { margin: 0 0 6px; font-size: 18px; color: var(--ink); }
 
@@ -667,6 +731,11 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   .main.show-tasks .chat { display: none; }
   .main.show-chat .tasks { display: none; }
   .tasks { border-left: 0; }
+
+  .mapview { padding: 12px 12px 16px; }
+  .mapview-body { grid-template-columns: 1fr; }
+  .map-frame { min-height: 260px; height: 260px; flex: none; }
+  .pin-list { max-height: 40vh; }
 
   .row { max-width: 88%; }
   .bubble.media img, .bubble.media video, .location iframe { max-width: 72vw; }

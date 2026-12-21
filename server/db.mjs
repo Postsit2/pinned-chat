@@ -440,6 +440,17 @@ export function listMessagesAfter(roomId, cursor, limit = 200) {
   return page(rows, limit);
 }
 
+// ตำแหน่งที่ถูกแชร์ในห้อง เรียงจากใหม่ไปเก่า (ใช้ในหน้าแผนที่)
+export function listLocations(roomId, limit = 300) {
+  return db
+    .prepare(
+      `SELECT id, userId, author, lat, lng, createdAt FROM messages
+       WHERE roomId = ? AND kind = 'location' AND lat IS NOT NULL AND lng IS NOT NULL
+       ORDER BY createdAt DESC, id DESC LIMIT ?`,
+    )
+    .all(roomId, limit);
+}
+
 /* ---------- งาน ---------- */
 
 export function insertTask({ roomId, userId, title, author }) {
