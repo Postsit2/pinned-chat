@@ -91,6 +91,7 @@ for (const [table, column, type] of [
   ['tasks', 'userId', 'TEXT'],
   ['members', 'role', "TEXT NOT NULL DEFAULT 'member'"],
   ['uploads', 'size', 'INTEGER NOT NULL DEFAULT 0'],
+  ['rooms', 'isDefault', 'INTEGER NOT NULL DEFAULT 0'],
 ]) {
   const names = columns(table);
   if (!names.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
@@ -247,18 +248,61 @@ function makeCode() {
   throw new Error('สร้างรหัสเชิญไม่สำเร็จ');
 }
 
-export function createRoom({ name, ownerId }) {
+export function createRoom({ name, ownerId, isDefault = 0 }) {
   const room = { id: newId(), name, inviteCode: makeCode(), ownerId, createdAt: Date.now() };
-  db.prepare('INSERT INTO rooms (id, name, inviteCode, ownerId, createdAt) VALUES (?, ?, ?, ?, ?)').run(
-    room.id,
-    room.name,
-    room.inviteCode,
-    room.ownerId,
-    room.createdAt,
-  );
+  db.prepare(
+    'INSERT INTO rooms (id, name, inviteCode, ownerId, createdAt, isDefault) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(room.id, room.name, room.inviteCode, room.ownerId, room.createdAt, isDefault ? 1 : 0);
   // เจ้าของห้องคือ rooms.ownerId บทบาท owner ไม่ต้องเก็บซ้ำใน members
   addMember(room.id, ownerId);
   return room;
+}
+
+/* ---------- ห้องกลาง ---------- */
+
+// ห้องกลางมีห้องเดียว ใช้ร่วมกันทุกคน เจ้าของคือ 'system' เพื่อไม่ให้ใครเป็นเจ้าของ
+const DEFAULT_ROOM_NAME = 'ห้องกลาง';
+
+export function defaultRoom() {
+  return db.prepare('SELECT * FROM rooms WHERE isDefault = 1 ORDER BY createdAt ASC LIMIT 1').get();
+}
+
+// คืนห้องกลางที่มีอยู่ ถ้ายังไม่มีให้สร้างให้
+// เรียกตอนเริ่มเซิร์ฟเวอร์ ฐานข้อมูลรุ่นเก่าจึงได้ห้องกลางด้วย
+const FALLBACK_OWNER = { id: 'system' };
+
+export function ensureDefaultRoom() {
+  const room = defaultRoom();
+  if (room) return room;
+
+  // ต้องมีเจ้าของเสมอ จึงใช้ผู้ใช้คนแรกถ้ามี ไม่อย่างนั้นใช้ 'system'
+  const firstUser = db.prepare('SELECT id FROM users ORDER BY createdAt ASC LIMIT 1').get();
+  return createRoom({
+    name: DEFAULT_ROOM_NAME,
+    ownerId: firstUser?.id ?? FALLBACK_OWNER.id,
+    isDefault: 1,
+  });
+}
+
+// เพิ่มผู้ใช้ที่สมัครใหม่เข้าห้องกลางทันที
+// ใช้วิธีอ่าน roomId จากฐานข้อมูลเอง เพื่อให้เรียกจากไฟล์อื่นได้
+let cachedDefaultRoomId = '';
+
+export function joinDefaultRoom(userId) {
+  if (!cachedDefaultRoomId) cachedDefaultRoomId = ensureDefaultRoom().id;
+  addMember(cachedDefaultRoomId, userId);
+}
+
+// ห้องทั้งหมดในระบบ พร้อมบอกว่าผู้ใช้คนนี้อยู่แล้วหรือยัง (joined = 1)
+export function listAllRooms(userId) {
+  return db
+    .prepare(
+      `SELECT r.*,
+         (SELECT COUNT(*) FROM members m2 WHERE m2.roomId = r.id) AS memberCount,
+         (SELECT COUNT(*) FROM members m3 WHERE m3.roomId = r.id AND m3.userId = ?) AS joined
+       FROM rooms r ORDER BY r.isDefault DESC, r.createdAt ASC`,
+    )
+    .all(userId);
 }
 
 export function addMember(roomId, userId) {

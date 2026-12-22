@@ -9,6 +9,10 @@ export type Room = {
   ownerId: string;
   createdAt: number;
   memberCount?: number;
+  // true = ห้องกลางที่ทุกคนเข้าได้
+  isDefault?: boolean;
+  // ใช้ในรายการห้องทั้งหมด: true = ผู้ใช้คนนี้อยู่แล้ว
+  joined?: boolean;
 };
 
 export type Member = { id: string; name: string; role: 'owner' | 'admin' | 'member' };
@@ -110,6 +114,11 @@ export const api = {
   createRoom: (name: string) => post<{ room: Room }>('/api/rooms', { name }),
 
   joinRoom: (code: string) => post<{ room: Room }>('/api/rooms/join', { code }),
+
+  // ห้องทั้งหมดในระบบ พร้อมบอกว่าอยู่แล้วหรือยัง
+  allRooms: () => fetch('/api/rooms/all').then((r) => json<{ rooms: Room[] }>(r)),
+
+  joinRoomById: (roomId: string) => post<{ room: Room }>(`/api/rooms/${roomId}/join`),
 
   room: (roomId: string) => fetch(`/api/rooms/${roomId}`).then((r) => json<{ room: Room; members: Member[] }>(r)),
 

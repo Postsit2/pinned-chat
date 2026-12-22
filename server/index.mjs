@@ -30,6 +30,10 @@ for (const row of store.uploadsWithoutSize()) {
   }
 }
 
+// ห้องกลาง: มีห้องเดียว ใช้ร่วมกันทุกคน สร้างให้อัตโนมัติถ้ายังไม่มี
+const mainRoom = store.ensureDefaultRoom();
+console.log(`[ห้องกลาง] ${mainRoom.name} (${mainRoom.id})`);
+
 const app = express();
 
 // เว็บรันหลัง Caddy 1 ชั้น: ทำให้ req.ip และ req.secure อ่านค่าจริงจาก X-Forwarded-For / X-Forwarded-Proto
@@ -103,6 +107,8 @@ app.post('/api/auth/register', (req, res) => {
   if (store.findUserByEmail(email)) return fail(res, 409, 'อีเมลนี้ถูกใช้แล้ว');
 
   const user = store.createUser({ email, name, password });
+  // ผู้สมัครใหม่ได้เข้าห้องกลางทันที
+  store.joinDefaultRoom(user.id);
   const session = store.createSession(user.id);
   setSession(req, res, session.token);
   res.status(201).json({ user: store.publicUser(user) });
@@ -233,6 +239,7 @@ const roomView = (room) => ({
   ownerId: room.ownerId,
   createdAt: room.createdAt,
   memberCount: room.memberCount,
+  isDefault: room.isDefault === 1,
 });
 
 // บทบาท owner มาจาก rooms.ownerId ที่เดียว ส่วนสมาชิกคนอื่นเก็บเฉพาะ admin/member
@@ -253,6 +260,25 @@ function needMember(req, res, next) {
 
 app.get('/api/rooms', needUser, (req, res) => {
   res.json({ rooms: store.listRoomsForUser(req.user.id).map(roomView) });
+});
+
+// ห้องทั้งหมดในระบบ ใช้ในหน้าแรกสำหรับกดเข้าร่วมเองโดยไม่ต้องใช้รหัสเชิญ
+app.get('/api/rooms/all', needUser, (req, res) => {
+  res.json({
+    rooms: store.listAllRooms(req.user.id).map((room) => ({
+      ...roomView(room),
+      joined: room.joined === 1,
+    })),
+  });
+});
+
+app.post('/api/rooms/:roomId/join', needUser, (req, res) => {
+  const room = store.findRoom(req.params.roomId);
+  if (!room) return fail(res, 404, 'ไม่พบห้อง');
+
+  store.addMember(room.id, req.user.id);
+  const rooms = store.listRoomsForUser(req.user.id);
+  res.json({ room: roomView(rooms.find((r) => r.id === room.id) ?? room) });
 });
 
 app.post('/api/rooms', needUser, (req, res) => {

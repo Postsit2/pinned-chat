@@ -6,6 +6,9 @@ type Props = { user: User; onOpen: (room: Room) => void; onLogout: () => void };
 
 export default function Rooms({ user, onOpen, onLogout }: Props) {
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [all, setAll] = useState<Room[]>([]);
+  // ห้องที่ยังไม่ได้อยู่เท่านั้น เพื่อไม่ให้ห้องที่เห็นใน "ห้องที่คุณอยู่" ขึ้นซ้ำ
+  const others = all.filter((room) => !room.joined);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -14,8 +17,9 @@ export default function Rooms({ user, onOpen, onLogout }: Props) {
 
   async function load() {
     try {
-      const r = await api.rooms();
-      setRooms(r.rooms);
+      const [mine, every] = await Promise.all([api.rooms(), api.allRooms()]);
+      setRooms(mine.rooms);
+      setAll(every.rooms);
     } catch (e) {
       if (isUnauthorized(e)) onLogout();
       else setError((e as Error).message);
@@ -35,6 +39,21 @@ export default function Rooms({ user, onOpen, onLogout }: Props) {
     try {
       const room = await action();
       onOpen(room);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // เข้าร่วมห้องจากรายการห้องทั้งหมด แล้วเข้าห้องเลย
+  async function open(room: Room) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api.joinRoomById(room.id);
+      onOpen(r.room);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -80,7 +99,10 @@ export default function Rooms({ user, onOpen, onLogout }: Props) {
                     <button className="room-item" onClick={() => onOpen(room)}>
                       <span className="room-avatar">{room.name.slice(0, 1).toUpperCase()}</span>
                       <span className="room-info">
-                        <span className="room-name">{room.name}</span>
+                        <span className="room-name">
+                          {room.name}
+                          {room.isDefault && <span className="room-badge">ห้องกลาง</span>}
+                        </span>
                         <span className="muted small">
                           {room.memberCount ?? 0} สมาชิก
                         </span>
@@ -139,6 +161,34 @@ export default function Rooms({ user, onOpen, onLogout }: Props) {
                 เข้าร่วมห้อง
               </button>
             </div>
+          </section>
+
+          <section className="card wide">
+            <h2>ห้องที่คุณยังไม่ได้อยู่</h2>
+            <p className="muted small">กดเข้าร่วมได้เลย ไม่ต้องใช้รหัสเชิญ</p>
+            {loading ? (
+              <p className="muted small">กำลังโหลด…</p>
+            ) : others.length === 0 ? (
+              <p className="muted small">คุณอยู่ทุกห้องในระบบแล้ว</p>
+            ) : (
+              <ul className="room-list">
+                {others.map((room) => (
+                  <li key={room.id}>
+                    <button className="room-item" disabled={busy} onClick={() => open(room)}>
+                      <span className="room-avatar">{room.name.slice(0, 1).toUpperCase()}</span>
+                      <span className="room-info">
+                        <span className="room-name">
+                          {room.name}
+                          {room.isDefault && <span className="room-badge">ห้องกลาง</span>}
+                        </span>
+                        <span className="muted small">{room.memberCount ?? 0} สมาชิก</span>
+                      </span>
+                      <span className="join-label">เข้าร่วม</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
       </main>
