@@ -7,6 +7,12 @@ const time = (ms: number) =>
 const day = (ms: number) =>
   new Intl.DateTimeFormat('th-TH', { day: 'numeric', month: 'short' }).format(new Date(ms));
 
+// ลิงก์รูปและวิดีโอต้องเป็นเส้นทางในเว็บนี้ที่ขึ้นต้นด้วย /uploads/ เท่านั้น
+// ถ้าไม่ตรง (เช่น ลิงก์นอกเว็บหรือ javascript:) จะไม่ถูกใช้เป็นลิงก์
+function safeMedia(url: string | null) {
+  return url && /^\/uploads\/[A-Za-z0-9._-]+$/.test(url) ? url : null;
+}
+
 function LocationCard({ lat, lng }: { lat: number; lng: number }) {
   const d = 0.004;
   const src = `https://www.openstreetmap.org/export/embed.html?bbox=${lng - d}%2C${lat - d}%2C${lng + d}%2C${lat + d}&layer=mapnik&marker=${lat}%2C${lng}`;
@@ -111,6 +117,7 @@ export default function MessageList({
         const mine = m.userId === me.id;
         const prev = messages[i - 1];
         const newDay = !prev || day(prev.createdAt) !== day(m.createdAt);
+        const media = safeMedia(m.mediaUrl);
         return (
           <div key={m.id}>
             {newDay && <div className="day">{day(m.createdAt)}</div>}
@@ -128,14 +135,20 @@ export default function MessageList({
                 </div>
                 <div className={m.kind === 'text' ? 'bubble' : 'bubble media'}>
                   {m.kind === 'text' && <p>{m.body}</p>}
-                  {m.kind === 'image' && m.mediaUrl && (
-                    <a href={m.mediaUrl} target="_blank" rel="noreferrer">
-                      <img src={m.mediaUrl} alt={m.body || 'รูปภาพ'} loading="lazy" />
-                    </a>
-                  )}
-                  {m.kind === 'video' && m.mediaUrl && (
-                    <video src={m.mediaUrl} controls playsInline preload="metadata" />
-                  )}
+                  {m.kind === 'image' &&
+                    (media ? (
+                      <a href={media} target="_blank" rel="noreferrer">
+                        <img src={media} alt={m.body || 'รูปภาพ'} loading="lazy" />
+                      </a>
+                    ) : (
+                      m.mediaUrl && <p className="muted small">ลิงก์ไฟล์ไม่ถูกต้อง: {m.mediaUrl}</p>
+                    ))}
+                  {m.kind === 'video' &&
+                    (media ? (
+                      <video src={media} controls playsInline preload="metadata" />
+                    ) : (
+                      m.mediaUrl && <p className="muted small">ลิงก์ไฟล์ไม่ถูกต้อง: {m.mediaUrl}</p>
+                    ))}
                   {m.kind === 'location' && m.lat !== null && m.lng !== null && (
                     <LocationCard lat={m.lat} lng={m.lng} />
                   )}
