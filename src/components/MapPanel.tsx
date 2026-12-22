@@ -12,6 +12,23 @@ const when = (ms: number) =>
     minute: '2-digit',
   }).format(new Date(ms));
 
+// สร้างเนื้อหาป๊อปอัปเป็นข้อความธรรมดา ไม่ใส่ชื่อผู้ใช้ลงเป็น HTML
+// ชื่อที่มีแท็ก HTML จึงแสดงเป็นตัวอักษร ไม่ถูกรันเป็นสคริปต์
+function popupBody(pin: LocationPin) {
+  const box = document.createElement('div');
+  const name = document.createElement('strong');
+  name.textContent = pin.author;
+
+  const time = document.createElement('div');
+  time.textContent = when(pin.createdAt);
+
+  const coords = document.createElement('div');
+  coords.textContent = `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`;
+
+  box.append(name, time, coords);
+  return box;
+}
+
 // หมุดใช้รูปอิโมจิ จึงไม่ต้องโหลดไฟล์รูปเพิ่ม
 const pinIcon = L.divIcon({
   className: 'pin-marker',
@@ -82,9 +99,7 @@ export default function MapPanel({ roomId }: { roomId: string }) {
     for (const pin of pins) {
       const marker = L.marker([pin.lat, pin.lng], { icon: pinIcon, title: pin.author })
         .addTo(map)
-        .bindPopup(
-          `<strong>${pin.author}</strong><br>${when(pin.createdAt)}<br>${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`,
-        );
+        .bindPopup(popupBody(pin));
       marker.on('click', () => setSelectedId(pin.id));
       markersRef.current.set(pin.id, marker);
       bounds.extend([pin.lat, pin.lng]);
