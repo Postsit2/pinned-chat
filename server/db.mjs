@@ -325,6 +325,12 @@ export function findRoom(roomId) {
   return db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId);
 }
 
+// เปลี่ยนชื่อห้อง (เฉพาะเจ้าของห้องเรียกใช้ผ่าน route)
+export function renameRoom(roomId, name) {
+  db.prepare('UPDATE rooms SET name = ? WHERE id = ?').run(String(name).trim(), roomId);
+  return findRoom(roomId);
+}
+
 export function listRoomsForUser(userId) {
   return db
     .prepare(

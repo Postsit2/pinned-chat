@@ -28,6 +28,10 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
   const [busyId, setBusyId] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [roomName, setRoomName] = useState(room.name);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(room.name);
+  const [savingName, setSavingName] = useState(false);
   const [view, setView] = useState<'chat' | 'tasks' | 'map'>('chat');
   const [ready, setReady] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -124,6 +128,12 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
   }, [room.id, onLogout]);
 
   useEffect(() => {
+    setRoomName(room.name);
+    setDraftName(room.name);
+    setEditingName(false);
+  }, [room.id, room.name]);
+
+  useEffect(() => {
     alive.current = true;
     setReady(false);
     load();
@@ -195,6 +205,27 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
     }
   }
 
+  async function renameRoom() {
+    const name = draftName.trim();
+    if (!name || name === roomName) {
+      setEditingName(false);
+      setDraftName(roomName);
+      return;
+    }
+    setSavingName(true);
+    setError('');
+    try {
+      const result = await api.renameRoom(room.id, name);
+      setRoomName(result.room.name);
+      setDraftName(result.room.name);
+      setEditingName(false);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingName(false);
+    }
+  }
+
   function copyCode() {
     navigator.clipboard?.writeText(room.inviteCode).then(
       () => {
@@ -213,12 +244,52 @@ export default function RoomView({ user, room, onBack, onLogout }: Props) {
         </button>
         <div className="brand">
           <div>
-            <h1>{room.name}</h1>
+            {editingName ? (
+              <div className="stack rename-row">
+                <input
+                  className="input"
+                  value={draftName}
+                  maxLength={60}
+                  autoFocus
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') renameRoom();
+                    if (e.key === 'Escape') {
+                      setEditingName(false);
+                      setDraftName(roomName);
+                    }
+                  }}
+                />
+                <button className="send" disabled={!draftName.trim() || savingName} onClick={renameRoom}>
+                  บันทึก
+                </button>
+                <button
+                  className="send ghost"
+                  onClick={() => {
+                    setEditingName(false);
+                    setDraftName(roomName);
+                  }}
+                >
+                  ยกเลิก
+                </button>
+              </div>
+            ) : (
+              <h1>
+                {roomName}
+                {room.isDefault && <span className="room-badge">ห้องกลาง</span>}
+              </h1>
+            )}
             <p className="muted small">
               {error ? <span className="warn">{error}</span> : ready ? `${members.length} สมาชิก` : 'กำลังโหลด…'}
             </p>
           </div>
         </div>
+
+        {room.ownerId === user.id && !editingName && (
+          <button className="members-btn" title="เปลี่ยนชื่อห้อง" onClick={() => setEditingName(true)}>
+            ✏️
+          </button>
+        )}
 
         <button className="invite" onClick={copyCode} title="คัดลอกรหัสเชิญ">
           รหัสเชิญ <strong>{room.inviteCode}</strong>

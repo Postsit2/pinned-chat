@@ -120,6 +120,13 @@ export const api = {
 
   joinRoomById: (roomId: string) => post<{ room: Room }>(`/api/rooms/${roomId}/join`),
 
+  renameRoom: (roomId: string, name: string) =>
+    fetch(`/api/rooms/${roomId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }).then((r) => json<{ room: Room }>(r)),
+
   room: (roomId: string) => fetch(`/api/rooms/${roomId}`).then((r) => json<{ room: Room; members: Member[] }>(r)),
 
   setRole: (roomId: string, userId: string, role: 'admin' | 'member') =>

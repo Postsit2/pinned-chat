@@ -302,6 +302,15 @@ app.get('/api/rooms/:roomId', needUser, needMember, (req, res) => {
   res.json({ room: roomView(req.room), members: membersView(req.room) });
 });
 
+// เปลี่ยนชื่อห้อง ทำได้เฉพาะเจ้าของห้อง
+app.patch('/api/rooms/:roomId', needUser, needMember, (req, res) => {
+  if (req.room.ownerId !== req.user.id) return fail(res, 403, 'เฉพาะเจ้าของห้องเท่านั้น');
+  const name = text(req.body?.name, 60);
+  if (!name) return fail(res, 400, 'กรุณาใส่ชื่อห้อง');
+  const room = store.renameRoom(req.room.id, name);
+  res.json({ room: roomView(room) });
+});
+
 /* ---------- พื้นที่ใช้งาน (เฉพาะเจ้าของห้องและผู้ดูแล) ---------- */
 
 function dbFileBytes() {
