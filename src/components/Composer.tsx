@@ -17,8 +17,18 @@ export default function Composer({ roomId, author, onSend, onError }: Props) {
   const [busy, setBusy] = useState('');
   const [sharing, setSharing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const camRef = useRef<HTMLInputElement>(null);
+  const photoCamRef = useRef<HTMLInputElement>(null);
+  const videoCamRef = useRef<HTMLInputElement>(null);
   const [accept, setAccept] = useState('image/*');
+  // Android 14/Chrome  sometimes does not open the camera for image/* alone.
+  // Add a harmless extra MIME token only on Android so the camera tile is offered.
+  const isAndroid = /Android/i.test(navigator.userAgent);
+  const photoAccept = isAndroid
+    ? 'image/jpeg,image/png,image/webp,image/gif,android/force-camera-workaround'
+    : 'image/*';
+  const videoAccept = isAndroid
+    ? 'video/mp4,video/webm,video/quicktime,android/force-camera-workaround'
+    : 'video/*';
 
   async function upload(file: File) {
     if (file.size > 120 * 1024 * 1024) {
@@ -123,17 +133,38 @@ export default function Composer({ roomId, author, onSend, onError }: Props) {
           </button>
           <button
             className="icon cam"
-            title="ถ่ายรูปหรือวิดีโอ"
-            aria-label="ถ่ายรูปหรือวิดีโอ"
+            title="ถ่ายรูป"
+            aria-label="ถ่ายรูป"
             disabled={!!busy}
-            onClick={() => camRef.current?.click()}
+            onClick={() => photoCamRef.current?.click()}
           >
             📷
           </button>
           <input
-            ref={camRef}
+            ref={photoCamRef}
             type="file"
-            accept="image/*,video/*"
+            accept={photoAccept}
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) upload(file);
+            }}
+          />
+          <button
+            className="icon cam"
+            title="ถ่ายวิดีโอ"
+            aria-label="ถ่ายวิดีโอ"
+            disabled={!!busy}
+            onClick={() => videoCamRef.current?.click()}
+          >
+            🎥
+          </button>
+          <input
+            ref={videoCamRef}
+            type="file"
+            accept={videoAccept}
             capture="environment"
             hidden
             onChange={(e) => {
